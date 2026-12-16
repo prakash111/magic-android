@@ -165,17 +165,27 @@ class MobilePush {
     }
     // The native SDK keeps this token across app restarts and sign-ins.
     // ignore: deprecated_member_use
-    final token = await messaging.getToken();
-    if (token != null && _pendingToken == null && _registeredToken == null) {
+    var token = (await messaging.getToken())?.trim();
+    if ((token == null || token.isEmpty) && current(epoch)) {
+      await Future<void>.delayed(const Duration(seconds: 2));
+      if (!current(epoch)) return;
+      // ignore: deprecated_member_use
+      token = (await messaging.getToken())?.trim();
+    }
+    if (token != null &&
+        token.isNotEmpty &&
+        _pendingToken == null &&
+        _registeredToken == null) {
       await register(token, epoch);
     }
   }
 
   Future<void> register(String value, int epoch) async {
-    if (!current(epoch) || listeningEpoch != epoch) return;
-    _pendingToken = value;
+    final trimmed = value.trim();
+    if (trimmed.isEmpty || !current(epoch) || listeningEpoch != epoch) return;
+    _pendingToken = trimmed;
     final previous = _registering;
-    final next = _registerLatest(value, epoch, previous);
+    final next = _registerLatest(trimmed, epoch, previous);
     _registering = next;
     try {
       await next;
