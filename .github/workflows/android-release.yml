@@ -57,14 +57,14 @@ jobs:
             --build-number=91427584
 
       - name: Upload AAB artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: perfex-crm-next-aab
           path: build/app/outputs/bundle/release/app-release.aab
           if-no-files-found: error
 
       - name: Upload APK artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: perfex-crm-next-apk
           path: build/app/outputs/flutter-apk/app-release.apk
