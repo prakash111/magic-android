@@ -125,7 +125,7 @@ SocialPostMediaInfo socialPostMediaInfo(Map post, {String? baseUrl}) {
     }
   }
   addImage(post['image']);
-  if (!isVideo) addImage(fallbackMediaUrl);
+  if (!isVideo && images.isEmpty) addImage(fallbackMediaUrl);
 
   String? thumbnailUrl = normalizeSocialMediaUrl(
     post['thumbnailUrl'] ?? post['thumbnail_url'],
