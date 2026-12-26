@@ -113,11 +113,15 @@ void main() {
     expect(find.descendant(of: scheduledCard, matching: find.text('Copy')), findsOneWidget);
 
     final publishedCard = find.byKey(const ValueKey('social-post-3'));
+    await tester.scrollUntilVisible(publishedCard, 300);
+    await tester.pumpAndSettle();
     expect(find.descendant(of: publishedCard, matching: find.text('Edit')), findsNothing);
     expect(find.descendant(of: publishedCard, matching: find.text('Schedule')), findsNothing);
     expect(find.descendant(of: publishedCard, matching: find.text('Copy')), findsOneWidget);
 
     final failedCard = find.byKey(const ValueKey('social-post-4'));
+    await tester.scrollUntilVisible(failedCard, 300);
+    await tester.pumpAndSettle();
     expect(find.descendant(of: failedCard, matching: find.text('Edit')), findsOneWidget);
     expect(find.descendant(of: failedCard, matching: find.text('Schedule')), findsOneWidget);
     expect(find.descendant(of: failedCard, matching: find.text('Copy')), findsOneWidget);
@@ -150,7 +154,7 @@ void main() {
 
     expect(find.text('Edit post'), findsOneWidget);
     expect(find.text('Attached video'), findsOneWidget);
-    expect(find.text('Video attached · tap to preview'), findsOneWidget);
+    expect(find.text('Video attached'), findsOneWidget);
 
     await tester.enterText(
       find.widgetWithText(TextFormField, 'Post body'),

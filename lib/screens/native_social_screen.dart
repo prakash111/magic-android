@@ -962,8 +962,8 @@ class _SocialPostComposerState extends State<SocialPostComposer> {
                           subtitle: Text(
                             appTr(
                               _mediaType == 'video'
-                                  ? 'Video attached · tap to preview'
-                                  : 'Image attached · tap to preview',
+                                  ? 'Video attached'
+                                  : 'Image attached',
                             ),
                           ),
                           trailing: IconButton(
@@ -1076,20 +1076,18 @@ class _SocialPostComposerState extends State<SocialPostComposer> {
                                 _changed();
                               }),
                       ),
-                    if (_error != null)
-                      Padding(
-                        padding: const EdgeInsets.symmetric(vertical: 16),
-                        child: Text(
-                          appTr(_error!),
-                          style: TextStyle(
-                            color: Theme.of(context).colorScheme.error,
-                          ),
-                        ),
-                      ),
                   ],
                 ),
               ),
             ),
+            if (_error != null)
+              Padding(
+                padding: const EdgeInsets.fromLTRB(20, 4, 20, 4),
+                child: Text(
+                  appTr(_error!),
+                  style: TextStyle(color: Theme.of(context).colorScheme.error),
+                ),
+              ),
             Padding(
               padding: const EdgeInsets.fromLTRB(20, 8, 20, 12),
               child: SizedBox(
