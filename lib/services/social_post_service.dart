@@ -93,6 +93,42 @@ class SocialPostService {
     await api.request('/social-media/posts', method: 'POST', body: payload);
   }
 
+  Future<Map<String, dynamic>?> update(
+    String id,
+    Map<String, dynamic> payload,
+  ) async {
+    if (!RegExp(r'^\d+$').hasMatch(id)) throw const ApiFailure('Invalid post.');
+    final data = await api.request(
+      '/social-media/posts/$id',
+      method: 'PUT',
+      body: payload,
+    );
+    if (data is Map && data['data'] is Map) {
+      return Map<String, dynamic>.from(data['data'] as Map);
+    }
+    return null;
+  }
+
+  Future<Map<String, dynamic>> duplicate(
+    String id, {
+    int? accountId,
+    String? platform,
+  }) async {
+    if (!RegExp(r'^\d+$').hasMatch(id)) throw const ApiFailure('Invalid post.');
+    final data = await api.request(
+      '/social-media/posts/$id/duplicate',
+      method: 'POST',
+      body: {
+        if (accountId != null) 'account_id': accountId,
+        if (platform != null) 'platform': platform,
+      },
+    );
+    if (data is Map && data['data'] is Map) {
+      return Map<String, dynamic>.from(data['data'] as Map);
+    }
+    return const {};
+  }
+
   Future<Map<String, dynamic>> comments(
     String postId, {
     String? cursor,

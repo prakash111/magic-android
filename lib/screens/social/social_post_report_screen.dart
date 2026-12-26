@@ -6,6 +6,7 @@ import '../../services/app_localizations.dart';
 import '../../services/mobile_api.dart';
 import '../../services/social_post_service.dart';
 import '../../theme/app_colors.dart';
+import '../native_social_screen.dart' show SocialPostComposer;
 import 'social_post_comments_screen.dart';
 
 String socialPlatformName(Object? value) => switch ('$value') {
@@ -78,12 +79,18 @@ class SocialPostStatus extends StatelessWidget {
 class SocialPostCard extends StatelessWidget {
   final Map<String, dynamic> post;
   final VoidCallback onReport;
+  final VoidCallback? onEdit;
+  final VoidCallback? onSchedule;
+  final VoidCallback? onCopy;
   final VoidCallback? onDelete;
   final bool grid;
   const SocialPostCard({
     super.key,
     required this.post,
     required this.onReport,
+    this.onEdit,
+    this.onSchedule,
+    this.onCopy,
     this.onDelete,
     this.grid = false,
   });
@@ -91,6 +98,10 @@ class SocialPostCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final colors = AppColors.of(context);
+    final status = '${post['status'] ?? 'draft'}'.toLowerCase();
+    final canEdit =
+        status == 'draft' || status == 'scheduled' || status == 'failed';
+    final canQuickSchedule = status == 'draft' || status == 'failed';
     final platforms = (post['platforms'] as List? ?? [])
         .map(socialPlatformName)
         .join(', ');
@@ -200,6 +211,24 @@ class SocialPostCard extends StatelessWidget {
                     icon: const Icon(Icons.bar_chart_rounded, size: 18),
                     label: Text(appTr('View report')),
                   ),
+                  if (canEdit && onEdit != null)
+                    TextButton.icon(
+                      onPressed: onEdit,
+                      icon: const Icon(Icons.edit_outlined, size: 18),
+                      label: Text(appTr('Edit')),
+                    ),
+                  if (canQuickSchedule && onSchedule != null)
+                    TextButton.icon(
+                      onPressed: onSchedule,
+                      icon: const Icon(Icons.schedule, size: 18),
+                      label: Text(appTr('Schedule')),
+                    ),
+                  if (onCopy != null)
+                    TextButton.icon(
+                      onPressed: onCopy,
+                      icon: const Icon(Icons.copy_outlined, size: 18),
+                      label: Text(appTr('Copy')),
+                    ),
                   IconButton(
                     tooltip: appTr('Delete post'),
                     onPressed: onDelete,
@@ -370,11 +399,13 @@ class SocialPostReportScreen extends StatefulWidget {
   final MobileApi api;
   final Map<String, dynamic> initialPost;
   final String? initialCommentId;
+  final List<Map<String, dynamic>>? accounts;
   const SocialPostReportScreen({
     super.key,
     required this.api,
     required this.initialPost,
     this.initialCommentId,
+    this.accounts,
   });
 
   @override
@@ -383,7 +414,9 @@ class SocialPostReportScreen extends StatefulWidget {
 
 class _SocialPostReportScreenState extends State<SocialPostReportScreen> {
   late Map<String, dynamic> _post = widget.initialPost;
+  late List<Map<String, dynamic>>? _accounts = widget.accounts;
   bool _loading = false;
+  bool _mutated = false;
   int _generation = 0;
   String? _error;
 
@@ -393,6 +426,49 @@ class _SocialPostReportScreenState extends State<SocialPostReportScreen> {
     _load().then((_) {
       if (mounted && widget.initialCommentId != null) _comments();
     });
+  }
+
+  Future<void> _openComposer({required bool editing}) async {
+    var accounts = _accounts;
+    if (accounts == null) {
+      setState(() {
+        _loading = true;
+        _error = null;
+      });
+      try {
+        accounts = await SocialPostService(widget.api).accounts();
+        if (mounted) setState(() => _accounts = accounts);
+      } catch (error) {
+        if (mounted) setState(() => _error = error.toString());
+        return;
+      } finally {
+        if (mounted) setState(() => _loading = false);
+      }
+    }
+    if (!mounted) return;
+    final saved = await Navigator.of(context).push<bool>(
+      MaterialPageRoute(
+        builder: (localizationContext) {
+          AppLocalizations.watch(localizationContext);
+          return SocialPostComposer(
+            api: widget.api,
+            accounts: accounts!,
+            initialPost: _post,
+            editing: editing,
+          );
+        },
+      ),
+    );
+    if (saved == true && mounted) {
+      _mutated = true;
+      if (editing) {
+        await _load();
+      } else {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(appTr('Post created from copy.'))),
+        );
+      }
+    }
   }
 
   Future<void> _load() async {
@@ -539,18 +615,28 @@ class _SocialPostReportScreenState extends State<SocialPostReportScreen> {
         link.scheme == 'https' &&
         link.host.isNotEmpty &&
         link.userInfo.isEmpty;
-    return Scaffold(
-      backgroundColor: colors.page,
-      appBar: AppBar(
-        title: Text(appTr('Post report')),
-        actions: [
-          IconButton(
-            tooltip: appTr('Refresh report'),
-            onPressed: _loading ? null : _load,
-            icon: const Icon(Icons.refresh),
-          ),
-        ],
-      ),
+    final status = '${_post['status'] ?? 'draft'}'.toLowerCase();
+    final canEdit =
+        status == 'draft' || status == 'scheduled' || status == 'failed';
+    return PopScope(
+      canPop: false,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop && Navigator.of(context).canPop()) {
+          Navigator.of(context).pop(_mutated);
+        }
+      },
+      child: Scaffold(
+        backgroundColor: colors.page,
+        appBar: AppBar(
+          title: Text(appTr('Post report')),
+          actions: [
+            IconButton(
+              tooltip: appTr('Refresh report'),
+              onPressed: _loading ? null : _load,
+              icon: const Icon(Icons.refresh),
+            ),
+          ],
+        ),
       body: Column(
         children: [
           if (_loading) const LinearProgressIndicator(),
@@ -598,6 +684,28 @@ class _SocialPostReportScreenState extends State<SocialPostReportScreen> {
                               Text(
                                 platforms,
                                 style: TextStyle(color: colors.muted),
+                              ),
+                            ],
+                          ),
+                          const SizedBox(height: 12),
+                          Wrap(
+                            spacing: 8,
+                            runSpacing: 8,
+                            children: [
+                              if (canEdit)
+                                FilledButton.icon(
+                                  onPressed: _loading
+                                      ? null
+                                      : () => _openComposer(editing: true),
+                                  icon: const Icon(Icons.edit_outlined),
+                                  label: Text(appTr('Edit & Schedule')),
+                                ),
+                              OutlinedButton.icon(
+                                onPressed: _loading
+                                    ? null
+                                    : () => _openComposer(editing: false),
+                                icon: const Icon(Icons.copy_outlined),
+                                label: Text(appTr('Copy / Reuse Post')),
                               ),
                             ],
                           ),
@@ -789,6 +897,7 @@ class _SocialPostReportScreenState extends State<SocialPostReportScreen> {
           ),
         ],
       ),
+    ),
     );
   }
 }

@@ -109,12 +109,22 @@ class _ServerSocialScreenState extends State<ServerSocialScreen> {
     _load();
   }
 
-  Future<void> _compose() async {
+  Future<void> _compose({
+    Map<String, dynamic>? initialPost,
+    bool editing = false,
+    bool initialSchedule = false,
+  }) async {
     final saved = await Navigator.of(context).push<bool>(
       MaterialPageRoute(
         builder: (localizationContext) {
           AppLocalizations.watch(localizationContext);
-          return SocialPostComposer(api: _api, accounts: _accounts);
+          return SocialPostComposer(
+            api: _api,
+            accounts: _accounts,
+            initialPost: initialPost,
+            editing: editing,
+            initialSchedule: initialSchedule,
+          );
         },
       ),
     );
@@ -122,11 +132,16 @@ class _ServerSocialScreenState extends State<ServerSocialScreen> {
   }
 
   Future<void> _report(Map<String, dynamic> post) async {
-    await Navigator.of(context).push<void>(
+    final changed = await Navigator.of(context).push<bool>(
       MaterialPageRoute(
-        builder: (_) => SocialPostReportScreen(api: _api, initialPost: post),
+        builder: (_) => SocialPostReportScreen(
+          api: _api,
+          initialPost: post,
+          accounts: _accounts,
+        ),
       ),
     );
+    if (changed == true && mounted) await _load();
   }
 
   Future<void> _delete(Map post) async {
@@ -306,6 +321,19 @@ class _ServerSocialScreenState extends State<ServerSocialScreen> {
                         key: ValueKey('social-post-${post['id']}'),
                         post: post,
                         onReport: () => _report(post),
+                        onEdit: _loading
+                            ? null
+                            : () => _compose(initialPost: post, editing: true),
+                        onSchedule: _loading
+                            ? null
+                            : () => _compose(
+                                initialPost: post,
+                                editing: true,
+                                initialSchedule: true,
+                              ),
+                        onCopy: _loading
+                            ? null
+                            : () => _compose(initialPost: post),
                         onDelete: _loading ? null : () => _delete(post),
                       ),
                     )
@@ -329,6 +357,22 @@ class _ServerSocialScreenState extends State<ServerSocialScreen> {
                                 post: post,
                                 grid: _grid,
                                 onReport: () => _report(post),
+                                onEdit: _loading
+                                    ? null
+                                    : () => _compose(
+                                        initialPost: post,
+                                        editing: true,
+                                      ),
+                                onSchedule: _loading
+                                    ? null
+                                    : () => _compose(
+                                        initialPost: post,
+                                        editing: true,
+                                        initialSchedule: true,
+                                      ),
+                                onCopy: _loading
+                                    ? null
+                                    : () => _compose(initialPost: post),
                                 onDelete: _loading ? null : () => _delete(post),
                               ),
                             ),
@@ -355,10 +399,16 @@ class _ServerSocialScreenState extends State<ServerSocialScreen> {
 class SocialPostComposer extends StatefulWidget {
   final MobileApi api;
   final List<Map<String, dynamic>> accounts;
+  final Map<String, dynamic>? initialPost;
+  final bool editing;
+  final bool initialSchedule;
   const SocialPostComposer({
     super.key,
     required this.api,
     required this.accounts,
+    this.initialPost,
+    this.editing = false,
+    this.initialSchedule = false,
   });
   @override
   State<SocialPostComposer> createState() => _SocialPostComposerState();
@@ -367,16 +417,82 @@ class SocialPostComposer extends StatefulWidget {
 class _SocialPostComposerState extends State<SocialPostComposer> {
   late final _service = SocialPostService(widget.api);
   final _form = GlobalKey<FormState>();
-  final _caption = TextEditingController(), _media = TextEditingController();
+  final _title = TextEditingController(),
+      _caption = TextEditingController(),
+      _media = TextEditingController();
   final _selected = <String>{};
   DateTime _scheduled = DateTime.now().add(const Duration(hours: 1));
-  String _mediaType = 'image', _requestId = SocialPostService.requestId();
+  String _mediaType = 'image',
+      _tone = 'Engaging',
+      _initialMediaUrl = '',
+      _initialMediaType = 'image',
+      _requestId = SocialPostService.requestId();
   String? _error;
   bool _draft = true,
       _publishNow = true,
       _saving = false,
       _uploading = false,
       _generating = false;
+
+  @override
+  void initState() {
+    super.initState();
+    final post = widget.initialPost;
+    if (post == null) return;
+    _title.text = '${post['title'] ?? ''}';
+    _caption.text = '${post['caption'] ?? ''}';
+    final tone = '${post['tone'] ?? ''}'.trim();
+    if (tone.isNotEmpty) _tone = tone;
+
+    final rawMediaUrl = '${post['mediaUrl'] ?? ''}'.trim();
+    final parsedMedia = Uri.tryParse(rawMediaUrl);
+    if (parsedMedia != null &&
+        parsedMedia.scheme == 'https' &&
+        parsedMedia.host.isNotEmpty &&
+        parsedMedia.userInfo.isEmpty) {
+      _media.text = rawMediaUrl;
+      _initialMediaUrl = rawMediaUrl;
+    }
+    _mediaType = post['mediaType'] == 'video' ? 'video' : 'image';
+    _initialMediaType = _mediaType;
+
+    final scheduled = DateTime.tryParse('${post['scheduledAt'] ?? ''}')?.toLocal();
+    if (widget.initialSchedule) {
+      _draft = false;
+      _publishNow = false;
+      if (scheduled != null && scheduled.isAfter(DateTime.now())) {
+        _scheduled = scheduled;
+      }
+    } else if (widget.editing && '${post['status']}' == 'scheduled') {
+      _draft = false;
+      _publishNow = false;
+      if (scheduled != null && scheduled.isAfter(DateTime.now())) {
+        _scheduled = scheduled;
+      }
+    } else {
+      _draft = true;
+      _publishNow = true;
+    }
+
+    final targetAccountId = '${post['accountId'] ?? ''}';
+    final targetPlatform = (post['platforms'] as List?)?.firstOrNull?.toString();
+    final availableIds = _available.map((a) => '${a['id']}').toSet();
+    if (targetAccountId.isNotEmpty && availableIds.contains(targetAccountId)) {
+      _selected.add(targetAccountId);
+    } else if (targetPlatform != null && targetPlatform.isNotEmpty) {
+      final match =
+          _available.firstWhere(
+            (a) => a['platform'] == targetPlatform && a['isConnected'] == true,
+            orElse: () => _available.firstWhere(
+              (a) => a['platform'] == targetPlatform,
+              orElse: () => const {},
+            ),
+          );
+      if (match.isNotEmpty) {
+        _selected.add('${match['id']}');
+      }
+    }
+  }
 
   Future<void> _generateCaption() async {
     final selected = _available
@@ -412,6 +528,7 @@ class _SocialPostComposerState extends State<SocialPostComposer> {
 
   @override
   void dispose() {
+    _title.dispose();
     _caption.dispose();
     _media.dispose();
     super.dispose();
@@ -421,25 +538,39 @@ class _SocialPostComposerState extends State<SocialPostComposer> {
     _requestId = SocialPostService.requestId();
   }
 
+  bool get _targetsYoutube => widget.accounts
+      .where((account) => _selected.contains('${account['id']}'))
+      .any(
+        (account) =>
+            account['platform'] == 'youtube' ||
+            account['platform'] == 'youtube-shorts',
+      );
+
+  String _autoYoutubeTitle() {
+    final firstLine = _caption.text
+        .trim()
+        .split(RegExp(r'[\r\n]+'))
+        .first
+        .trim();
+    if (firstLine.length <= 95) return firstLine;
+    return '${firstLine.substring(0, 92).trim()}...';
+  }
+
   List<Map<String, dynamic>> get _available => widget.accounts
       .where((account) => _draft || account['isConnected'] == true)
       .toList();
 
   ContentManagerAsset? _libraryAsset;
 
-  Future<void> _previewLibraryAsset() async {
-    final asset = _libraryAsset;
-    if (asset == null) return;
+  Future<void> _previewMediaUrl(String url, String type) async {
     try {
-      if (asset.type == 'video') {
+      if (type == 'video') {
         try {
-          await SecureStore.invokeMethod<void>('previewMedia', {
-            'url': asset.url,
-          });
+          await SecureStore.invokeMethod<void>('previewMedia', {'url': url});
           return;
         } catch (_) {}
       }
-      await SecureStore.invokeMethod<void>('openUrl', {'url': asset.url});
+      await SecureStore.invokeMethod<void>('openUrl', {'url': url});
     } catch (_) {
       if (mounted) {
         setState(
@@ -447,6 +578,12 @@ class _SocialPostComposerState extends State<SocialPostComposer> {
         );
       }
     }
+  }
+
+  Future<void> _previewLibraryAsset() async {
+    final asset = _libraryAsset;
+    if (asset == null) return;
+    await _previewMediaUrl(asset.url, asset.type);
   }
 
   Future<void> _openContentManager() async {
@@ -539,31 +676,74 @@ class _SocialPostComposerState extends State<SocialPostComposer> {
       setState(() => _error = 'Choose a future publication time.');
       return;
     }
+    final mediaUrl = _media.text.trim();
+    if (!_draft &&
+        _targetsYoutube &&
+        (mediaUrl.isEmpty || _mediaType != 'video')) {
+      setState(
+        () => _error =
+            'Attach a video before scheduling or publishing to YouTube.',
+      );
+      return;
+    }
+    var effectiveTitle = _title.text.trim();
+    if (_targetsYoutube && effectiveTitle.isEmpty) {
+      effectiveTitle = _autoYoutubeTitle();
+      _title.text = effectiveTitle;
+    }
     setState(() {
       _saving = true;
       _error = null;
     });
     try {
-      await _service.save({
-        'caption': _caption.text.trim(),
-        'status': _draft ? 'draft' : 'scheduled',
-        'request_id': _requestId,
-        'targets': selected
-            .map(
-              (account) => int.tryParse('${account['id']}') != null
-                  ? {'account_id': int.parse('${account['id']}')}
-                  : {'platform': account['platform']},
-            )
-            .toList(),
-        if (!_draft && _publishNow) 'publish_now': true,
-        if (!_draft && !_publishNow)
-          'scheduled_at': _scheduled.toUtc().toIso8601String(),
-        if (_media.text.trim().isNotEmpty) ...{
-          'media_url': _media.text.trim(),
-          if (_libraryAsset != null) 'media_id': _libraryAsset!.id,
-          'media_type': _mediaType,
-        },
-      });
+      final targets = selected
+          .map(
+            (account) => int.tryParse('${account['id']}') != null
+                ? {'account_id': int.parse('${account['id']}')}
+                : {'platform': account['platform']},
+          )
+          .toList();
+      if (widget.editing && widget.initialPost != null) {
+        final mediaChanged =
+            _libraryAsset != null ||
+            mediaUrl != _initialMediaUrl ||
+            _mediaType != _initialMediaType;
+        final payload = <String, dynamic>{
+          'caption': _caption.text.trim(),
+          if (effectiveTitle.isNotEmpty) 'title': effectiveTitle,
+          'tone': _tone,
+          'status': _draft ? 'draft' : 'scheduled',
+          'targets': targets,
+          if (!_draft && _publishNow) 'publish_now': true,
+          if (!_draft && !_publishNow)
+            'scheduled_at': _scheduled.toUtc().toIso8601String(),
+          if (mediaUrl.isEmpty && _initialMediaUrl.isNotEmpty)
+            'remove_media': true
+          else if (mediaUrl.isNotEmpty && mediaChanged) ...{
+            'media_url': mediaUrl,
+            if (_libraryAsset != null) 'media_id': _libraryAsset!.id,
+            'media_type': _mediaType,
+          },
+        };
+        await _service.update('${widget.initialPost!['id']}', payload);
+      } else {
+        await _service.save({
+          'caption': _caption.text.trim(),
+          if (effectiveTitle.isNotEmpty) 'title': effectiveTitle,
+          if (_tone != 'Engaging') 'tone': _tone,
+          'status': _draft ? 'draft' : 'scheduled',
+          'request_id': _requestId,
+          'targets': targets,
+          if (!_draft && _publishNow) 'publish_now': true,
+          if (!_draft && !_publishNow)
+            'scheduled_at': _scheduled.toUtc().toIso8601String(),
+          if (mediaUrl.isNotEmpty) ...{
+            'media_url': mediaUrl,
+            if (_libraryAsset != null) 'media_id': _libraryAsset!.id,
+            'media_type': _mediaType,
+          },
+        });
+      }
       if (mounted) Navigator.pop(context, true);
     } catch (error) {
       if (mounted) {
@@ -583,9 +763,28 @@ class _SocialPostComposerState extends State<SocialPostComposer> {
   @override
   Widget build(BuildContext context) {
     AppLocalizations.watch(context);
+    final colors = Theme.of(context).colorScheme;
+    final previewUrl = _media.text.trim();
+    final previewUri = Uri.tryParse(previewUrl);
+    final hasMediaPreview =
+        _libraryAsset != null ||
+        (previewUri != null &&
+            previewUri.scheme == 'https' &&
+            previewUri.host.isNotEmpty &&
+            previewUri.userInfo.isEmpty);
     return Scaffold(
       resizeToAvoidBottomInset: true,
-      appBar: AppBar(title: Text(appTr('Create a post'))),
+      appBar: AppBar(
+        title: Text(
+          appTr(
+            widget.editing
+                ? 'Edit post'
+                : widget.initialPost != null
+                ? 'Copy post'
+                : 'Create a post',
+          ),
+        ),
+      ),
       body: SafeArea(
         child: Column(
           children: [
@@ -599,6 +798,21 @@ class _SocialPostComposerState extends State<SocialPostComposer> {
                   keyboardDismissBehavior:
                       ScrollViewKeyboardDismissBehavior.onDrag,
                   children: [
+                    if (_targetsYoutube || _title.text.trim().isNotEmpty) ...[
+                      TextFormField(
+                        controller: _title,
+                        enabled: !_saving && !_generating,
+                        onChanged: (_) => _changed(),
+                        decoration: InputDecoration(
+                          labelText: appTr(
+                            _targetsYoutube
+                                ? 'YouTube title (auto-filled from caption if blank)'
+                                : 'Post title (optional)',
+                          ),
+                        ),
+                      ),
+                      const SizedBox(height: 16),
+                    ],
                     TextFormField(
                       controller: _caption,
                       enabled: !_saving && !_generating,
@@ -703,23 +917,53 @@ class _SocialPostComposerState extends State<SocialPostComposer> {
                         ),
                       ],
                     ),
-                    if (_libraryAsset != null)
+                    if (hasMediaPreview)
                       Card(
                         child: ListTile(
                           contentPadding: const EdgeInsets.all(12),
                           leading: SizedBox(
                             width: 56,
                             height: 56,
-                            child: ContentManagerThumbnail(
-                              asset: _libraryAsset!,
-                            ),
+                            child: _libraryAsset != null
+                                ? ContentManagerThumbnail(asset: _libraryAsset!)
+                                : ClipRRect(
+                                    borderRadius: BorderRadius.circular(8),
+                                    child: _mediaType == 'video'
+                                        ? ColoredBox(
+                                            color: colors.surfaceContainerHighest,
+                                            child: Center(
+                                              child: Icon(
+                                                Icons.play_circle_outline,
+                                                color: colors.primary,
+                                              ),
+                                            ),
+                                          )
+                                        : Image.network(
+                                            previewUrl,
+                                            fit: BoxFit.cover,
+                                            cacheWidth: 160,
+                                            errorBuilder: (_, _, _) => Icon(
+                                              Icons.broken_image_outlined,
+                                              color: colors.onSurfaceVariant,
+                                            ),
+                                          ),
+                                  ),
                           ),
-                          title: Text(_libraryAsset!.title),
+                          title: Text(
+                            _libraryAsset?.title ??
+                                appTr(
+                                  _mediaType == 'video'
+                                      ? 'Attached video'
+                                      : 'Attached image',
+                                ),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
                           subtitle: Text(
                             appTr(
-                              _libraryAsset!.type == 'video'
-                                  ? 'Video attached'
-                                  : 'Image attached',
+                              _mediaType == 'video'
+                                  ? 'Video attached · tap to preview'
+                                  : 'Image attached · tap to preview',
                             ),
                           ),
                           trailing: IconButton(
@@ -733,7 +977,9 @@ class _SocialPostComposerState extends State<SocialPostComposer> {
                                     _changed();
                                   }),
                           ),
-                          onTap: _previewLibraryAsset,
+                          onTap: () => _libraryAsset != null
+                              ? _previewLibraryAsset()
+                              : _previewMediaUrl(previewUrl, _mediaType),
                         ),
                       ),
                     SwitchListTile(
@@ -822,6 +1068,7 @@ class _SocialPostComposerState extends State<SocialPostComposer> {
                             ? null
                             : (value) => setState(() {
                                 if (value == true) {
+                                  if (widget.editing) _selected.clear();
                                   _selected.add('${account['id']}');
                                 } else {
                                   _selected.remove('${account['id']}');
