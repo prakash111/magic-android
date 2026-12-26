@@ -6,6 +6,7 @@ import '../../services/app_localizations.dart';
 import '../../services/mobile_api.dart';
 import '../../services/social_post_service.dart';
 import '../../theme/app_colors.dart';
+import '../../theme/brand_config.dart';
 import '../native_social_screen.dart' show SocialPostComposer;
 import 'social_post_comments_screen.dart';
 
@@ -25,6 +26,128 @@ String socialPostDate(Object? value) {
   return date == null
       ? '—'
       : DateFormat.yMMMd().add_jm().format(date.toLocal());
+}
+
+String? normalizeSocialMediaUrl(Object? raw, {String? baseUrl}) {
+  final trimmed = '${raw ?? ''}'.trim();
+  if (trimmed.isEmpty || trimmed == 'null') return null;
+  Uri? parsed;
+  if (trimmed.startsWith('/')) {
+    final origin = _resolveMediaOrigin(baseUrl);
+    if (origin == null) return null;
+    parsed = origin.resolve(trimmed);
+  } else if (!trimmed.contains('://') && !trimmed.contains(':')) {
+    final origin = _resolveMediaOrigin(baseUrl);
+    if (origin == null) return null;
+    parsed = origin.resolve('/$trimmed');
+  } else {
+    parsed = Uri.tryParse(trimmed);
+  }
+  if (parsed == null ||
+      parsed.scheme != 'https' ||
+      parsed.host.isEmpty ||
+      parsed.userInfo.isNotEmpty) {
+    return null;
+  }
+  return parsed.toString();
+}
+
+Uri? _resolveMediaOrigin(String? baseUrl) {
+  for (final candidate in [
+    baseUrl,
+    BrandConfig.serverUrl,
+    MobileApi.instance.origin.toString(),
+    'https://ai.zoomnearby.com',
+  ]) {
+    if (candidate == null || candidate.trim().isEmpty) continue;
+    final uri = Uri.tryParse(candidate.trim());
+    if (uri != null &&
+        uri.scheme == 'https' &&
+        uri.host.isNotEmpty &&
+        uri.userInfo.isEmpty) {
+      return Uri(scheme: uri.scheme, host: uri.host, port: uri.hasPort ? uri.port : null);
+    }
+  }
+  return null;
+}
+
+class SocialPostMediaInfo {
+  final bool isVideo;
+  final String? videoUrl;
+  final String? thumbnailUrl;
+  final List<String> images;
+  const SocialPostMediaInfo({
+    required this.isVideo,
+    required this.videoUrl,
+    required this.thumbnailUrl,
+    required this.images,
+  });
+  bool get hasMedia =>
+      isVideo ? (videoUrl != null || thumbnailUrl != null) : (images.isNotEmpty || thumbnailUrl != null);
+}
+
+SocialPostMediaInfo socialPostMediaInfo(Map post, {String? baseUrl}) {
+  final rawMedia = post['media'];
+  final mediaItems = rawMedia is List
+      ? rawMedia.whereType<Map>().map((m) => Map<String, dynamic>.from(m)).toList()
+      : const <Map<String, dynamic>>[];
+
+  final rawType = '${post['mediaType'] ?? post['media_type'] ?? ''}'.toLowerCase();
+  final explicitVideo = normalizeSocialMediaUrl(post['video'], baseUrl: baseUrl);
+  final mediaVideo = mediaItems
+      .where((m) => '${m['type'] ?? ''}'.toLowerCase() == 'video')
+      .map((m) => normalizeSocialMediaUrl(m['url'], baseUrl: baseUrl))
+      .nonNulls
+      .firstOrNull;
+  final fallbackMediaUrl = normalizeSocialMediaUrl(
+    post['mediaUrl'] ?? post['media_url'],
+    baseUrl: baseUrl,
+  );
+  final isVideo =
+      rawType == 'video' || explicitVideo != null || mediaVideo != null;
+  final videoUrl = isVideo ? (explicitVideo ?? mediaVideo ?? fallbackMediaUrl) : null;
+
+  final images = <String>[];
+  void addImage(Object? candidate) {
+    final url = normalizeSocialMediaUrl(candidate, baseUrl: baseUrl);
+    if (url != null && !images.contains(url)) images.add(url);
+  }
+
+  final rawImages = post['images'];
+  if (rawImages is List) {
+    for (final item in rawImages) {
+      addImage(item);
+    }
+  }
+  for (final item in mediaItems) {
+    if ('${item['type'] ?? ''}'.toLowerCase() == 'image') {
+      addImage(item['url']);
+    }
+  }
+  addImage(post['image']);
+  if (!isVideo) addImage(fallbackMediaUrl);
+
+  String? thumbnailUrl = normalizeSocialMediaUrl(
+    post['thumbnailUrl'] ?? post['thumbnail_url'],
+    baseUrl: baseUrl,
+  );
+  if (thumbnailUrl == null) {
+    for (final item in mediaItems) {
+      thumbnailUrl = normalizeSocialMediaUrl(
+        item['thumbnail_url'] ?? item['thumbnailUrl'],
+        baseUrl: baseUrl,
+      );
+      if (thumbnailUrl != null) break;
+    }
+  }
+  thumbnailUrl ??= images.firstOrNull;
+
+  return SocialPostMediaInfo(
+    isVideo: isVideo,
+    videoUrl: videoUrl,
+    thumbnailUrl: thumbnailUrl,
+    images: images,
+  );
 }
 
 List<Map<String, dynamic>> socialPostMetrics(Map post) {
@@ -106,6 +229,7 @@ class SocialPostCard extends StatelessWidget {
         .map(socialPlatformName)
         .join(', ');
     final account = '${post['accountName'] ?? ''}';
+    final mediaInfo = socialPostMediaInfo(post);
     final metrics = socialPostMetrics(post)
         .where((m) => m['value'] != null)
         .take(2);
@@ -149,7 +273,7 @@ class SocialPostCard extends StatelessWidget {
                   style: TextStyle(color: colors.muted),
                 ),
               ],
-              if (grid && post['mediaUrl'] != null) ...[
+              if (grid && mediaInfo.hasMedia) ...[
                 const SizedBox(height: 12),
                 SocialPostMedia(post: post, compact: true),
               ],
@@ -157,7 +281,7 @@ class SocialPostCard extends StatelessWidget {
               Row(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  if (!grid && post['mediaUrl'] != null) ...[
+                  if (!grid && mediaInfo.hasMedia) ...[
                     SizedBox(
                       width: 72,
                       height: 72,
@@ -288,39 +412,26 @@ class _SocialPostMediaState extends State<SocialPostMedia> {
   @override
   Widget build(BuildContext context) {
     final colors = AppColors.of(context);
-    final raw = widget.post['images'];
-    final images =
-        (raw is List && raw.isNotEmpty ? raw : [widget.post['mediaUrl']])
-            .whereType<String>()
-            .where((url) {
-              final uri = Uri.tryParse(url);
-              return uri != null &&
-                  uri.scheme == 'https' &&
-                  uri.host.isNotEmpty &&
-                  uri.userInfo.isEmpty;
-            })
-            .toList();
-    final video = widget.post['mediaType'] == 'video';
-    final url = '${widget.post['mediaUrl'] ?? ''}';
-    final videoUri = Uri.tryParse(url);
-    if (video &&
-        (videoUri == null ||
-            videoUri.scheme != 'https' ||
-            videoUri.host.isEmpty ||
-            videoUri.userInfo.isNotEmpty)) {
-      return const SizedBox.shrink();
-    }
-    if (images.isEmpty) return const SizedBox.shrink();
-    Widget placeholder(IconData icon) => ColoredBox(
-      color: colors.input,
+    final info = socialPostMediaInfo(widget.post);
+    if (!info.hasMedia) return const SizedBox.shrink();
+
+    Widget placeholder(IconData icon) => DecoratedBox(
+      decoration: BoxDecoration(
+        gradient: LinearGradient(
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+          colors: [colors.input, colors.surface],
+        ),
+      ),
       child: Center(
-        child: Icon(icon, color: colors.muted, size: widget.compact ? 28 : 48),
+        child: Icon(icon, color: colors.muted, size: widget.compact ? 26 : 48),
       ),
     );
     Widget image(String url) => Image.network(
       url,
       fit: widget.compact ? BoxFit.cover : BoxFit.contain,
       width: double.infinity,
+      height: widget.compact ? double.infinity : null,
       cacheWidth: widget.compact
           ? 240
           : (MediaQuery.sizeOf(context).width *
@@ -331,35 +442,74 @@ class _SocialPostMediaState extends State<SocialPostMedia> {
       loadingBuilder: (_, child, loading) =>
           loading == null ? child : placeholder(Icons.image_outlined),
     );
+
+    if (info.isVideo) {
+      final videoUrl = info.videoUrl;
+      final thumb = info.thumbnailUrl;
+      return ClipRRect(
+        borderRadius: BorderRadius.circular(12),
+        child: AspectRatio(
+          aspectRatio: 16 / 9,
+          child: Material(
+            color: colors.input,
+            child: InkWell(
+              onTap: videoUrl == null ? null : () => _openVideo(videoUrl),
+              child: thumb != null
+                  ? Stack(
+                      fit: StackFit.expand,
+                      children: [
+                        image(thumb),
+                        Center(
+                          child: DecoratedBox(
+                            decoration: const BoxDecoration(
+                              color: Colors.black54,
+                              shape: BoxShape.circle,
+                            ),
+                            child: Padding(
+                              padding: EdgeInsets.all(widget.compact ? 6 : 12),
+                              child: Icon(
+                                Icons.play_arrow_rounded,
+                                size: widget.compact ? 22 : 36,
+                                color: Colors.white,
+                              ),
+                            ),
+                          ),
+                        ),
+                      ],
+                    )
+                  : Center(
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(
+                            Icons.play_circle_outline,
+                            size: widget.compact ? 30 : 52,
+                            color: colors.primary,
+                          ),
+                          if (!widget.compact)
+                            Text(
+                              appTr('Play video'),
+                              style: TextStyle(color: colors.text),
+                            ),
+                        ],
+                      ),
+                    ),
+            ),
+          ),
+        ),
+      );
+    }
+
+    final images = info.images.isNotEmpty
+        ? info.images
+        : [if (info.thumbnailUrl != null) info.thumbnailUrl!];
+    if (images.isEmpty) return const SizedBox.shrink();
+
     return ClipRRect(
       borderRadius: BorderRadius.circular(12),
       child: AspectRatio(
         aspectRatio: 16 / 9,
-        child: video
-            ? Material(
-                color: colors.input,
-                child: InkWell(
-                  onTap: widget.compact ? null : () => _openVideo(url),
-                  child: Center(
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Icon(
-                          Icons.play_circle_outline,
-                          size: widget.compact ? 30 : 52,
-                          color: colors.primary,
-                        ),
-                        if (!widget.compact)
-                          Text(
-                            appTr('Play video'),
-                            style: TextStyle(color: colors.text),
-                          ),
-                      ],
-                    ),
-                  ),
-                ),
-              )
-            : widget.compact || images.length == 1
+        child: widget.compact || images.length == 1
             ? image(images.first)
             : Stack(
                 children: [
@@ -710,7 +860,7 @@ class _SocialPostReportScreenState extends State<SocialPostReportScreen> {
                             ],
                           ),
                           const SizedBox(height: 16),
-                          if (_post['mediaUrl'] != null) ...[
+                          if (socialPostMediaInfo(_post).hasMedia) ...[
                             SocialPostMedia(post: _post),
                             const SizedBox(height: 16),
                           ],

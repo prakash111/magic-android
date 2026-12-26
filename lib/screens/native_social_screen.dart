@@ -444,16 +444,15 @@ class _SocialPostComposerState extends State<SocialPostComposer> {
     final tone = '${post['tone'] ?? ''}'.trim();
     if (tone.isNotEmpty) _tone = tone;
 
-    final rawMediaUrl = '${post['mediaUrl'] ?? ''}'.trim();
-    final parsedMedia = Uri.tryParse(rawMediaUrl);
-    if (parsedMedia != null &&
-        parsedMedia.scheme == 'https' &&
-        parsedMedia.host.isNotEmpty &&
-        parsedMedia.userInfo.isEmpty) {
+    final mediaInfo = socialPostMediaInfo(post);
+    final rawMediaUrl = mediaInfo.isVideo
+        ? (mediaInfo.videoUrl ?? '')
+        : (mediaInfo.images.firstOrNull ?? mediaInfo.thumbnailUrl ?? '');
+    if (rawMediaUrl.isNotEmpty) {
       _media.text = rawMediaUrl;
       _initialMediaUrl = rawMediaUrl;
     }
-    _mediaType = post['mediaType'] == 'video' ? 'video' : 'image';
+    _mediaType = mediaInfo.isVideo ? 'video' : 'image';
     _initialMediaType = _mediaType;
 
     final scheduled = DateTime.tryParse('${post['scheduledAt'] ?? ''}')?.toLocal();

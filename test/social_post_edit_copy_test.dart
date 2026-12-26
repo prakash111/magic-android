@@ -302,4 +302,54 @@ void main() {
     await expectLater(service.update('abc', {}), throwsA(isA<ApiFailure>()));
     await expectLater(service.duplicate('../1'), throwsA(isA<ApiFailure>()));
   });
+
+  test('socialPostMediaInfo resolves relative paths and thumbnail fallbacks', () {
+    final videoInfo = socialPostMediaInfo({
+      'video': '/uploads/mobile-social/1/demo.mp4',
+      'thumbnail_url': '/uploads/mobile-social/thumbnails/demo.jpg',
+      'media_type': 'video',
+    }, baseUrl: 'https://ai.zoomnearby.com');
+    expect(videoInfo.isVideo, isTrue);
+    expect(
+      videoInfo.videoUrl,
+      'https://ai.zoomnearby.com/uploads/mobile-social/1/demo.mp4',
+    );
+    expect(
+      videoInfo.thumbnailUrl,
+      'https://ai.zoomnearby.com/uploads/mobile-social/thumbnails/demo.jpg',
+    );
+
+    final imageInfo = socialPostMediaInfo({
+      'image': '/storage/posts/hero.png',
+    }, baseUrl: 'https://ai.zoomnearby.com');
+    expect(imageInfo.isVideo, isFalse);
+    expect(imageInfo.images, ['https://ai.zoomnearby.com/storage/posts/hero.png']);
+    expect(
+      imageInfo.thumbnailUrl,
+      'https://ai.zoomnearby.com/storage/posts/hero.png',
+    );
+  });
+
+  testWidgets('video card with thumbnailUrl renders thumbnail image and play overlay', (
+    tester,
+  ) async {
+    final postWithThumb = {
+      ..._post(id: '77', status: 'published', mediaType: 'video'),
+      'thumbnailUrl': 'https://magicai.example.test/uploads/thumb.jpg',
+    };
+    await tester.pumpWidget(
+      _app(
+        SocialPostCard(
+          post: postWithThumb,
+          onReport: () {},
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.byType(Image), findsOneWidget);
+    expect(find.byIcon(Icons.play_arrow_rounded), findsOneWidget);
+    expect(tester.widget<Image>(find.byType(Image)).fit, BoxFit.cover);
+    expect(tester.takeException(), isNull);
+  });
 }
