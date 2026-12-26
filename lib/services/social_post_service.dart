@@ -119,8 +119,8 @@ class SocialPostService {
       '/social-media/posts/$id/duplicate',
       method: 'POST',
       body: {
-        if (accountId != null) 'account_id': accountId,
-        if (platform != null) 'platform': platform,
+        'account_id': ?accountId,
+        'platform': ?platform,
       },
     );
     if (data is Map && data['data'] is Map) {
