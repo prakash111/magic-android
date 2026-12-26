@@ -30,6 +30,21 @@ android {
         targetSdk = flutter.targetSdkVersion
         versionCode = flutter.versionCode
         versionName = flutter.versionName
+        if (project.findProperty("split-per-abi")?.toString()?.toBoolean() != true) {
+            ndk {
+                // Target physical Android devices (arm64-v8a, armeabi-v7a) and exclude
+                // x86/x86_64 unless explicitly enabled for emulator testing.
+                val includeEmulatorAbis =
+                    System.getenv("MAGICAI_INCLUDE_X86_64")?.equals("true", ignoreCase = true) == true ||
+                        project.findProperty("includeEmulatorAbis")?.toString()?.equals("true", ignoreCase = true) == true
+                abiFilters.clear()
+                if (includeEmulatorAbis) {
+                    abiFilters += listOf("arm64-v8a", "armeabi-v7a", "x86_64")
+                } else {
+                    abiFilters += listOf("arm64-v8a", "armeabi-v7a")
+                }
+            }
+        }
     }
     signingConfigs {
         create("release") {
@@ -42,9 +57,27 @@ android {
     buildTypes {
         release {
             signingConfig = signingConfigs.getByName("release")
+            isMinifyEnabled = true
+            isShrinkResources = true
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro",
+            )
+        }
+    }
+    packaging {
+        resources {
+            excludes += listOf(
+                "META-INF/AL2.0",
+                "META-INF/LGPL2.1",
+                "META-INF/DEPENDENCIES",
+                "META-INF/LICENSE",
+                "META-INF/LICENSE.txt",
+                "META-INF/LICENSE.md",
+                "META-INF/NOTICE",
+                "META-INF/NOTICE.txt",
+                "META-INF/NOTICE.md",
+                "DebugProbesKt.bin",
             )
         }
     }
