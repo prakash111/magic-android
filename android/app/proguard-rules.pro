@@ -46,3 +46,6 @@
 -keep class * extends com.google.firebase.messaging.FirebaseMessagingService { *; }
 -dontwarn com.google.errorprone.annotations.**
 -dontwarn javax.annotation.**
+
+# Flutter's PlayStoreDeferredComponentManager optionally references Play Core splitcompat/splitinstall.
+-dontwarn com.google.android.play.core.**
